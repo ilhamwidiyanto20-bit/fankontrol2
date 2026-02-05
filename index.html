@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Blower IoT Dashboard (HiveMQ WSS)</title>
+
+<script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+
+<style>
+:root{--bg:#071226;--card:#0b1624;--accent:#06b6d4;--muted:#9aa4b2}
+body{margin:0;font-family:system-ui,Segoe UI,Roboto;background:linear-gradient(180deg,#071226,#071022);color:#e6eef6;padding:18px}
+.wrap{max-width:1100px;margin:0 auto}
+h1{margin:0 0 8px 0;font-size:20px}
+.grid{display:flex;gap:14px;flex-wrap:wrap}
+.card{background:rgba(255,255,255,0.02);padding:14px;border-radius:12px;flex:1;min-width:260px;box-shadow:0 6px 18px rgba(0,0,0,0.5)}
+.big{font-size:26px;font-weight:700}
+.small{font-size:13px;color:var(--muted)}
+button{padding:8px 12px;border-radius:10px;border:0;cursor:pointer}
+.primary{background:var(--accent);color:#012}
+.muted{background:transparent;border:1px solid rgba(255,255,255,0.04);color:inherit}
+.disabled{opacity:.45;pointer-events:none}
+#log{font-family:monospace;background:rgba(0,0,0,0.12);padding:8px;border-radius:8px;max-height:200px;overflow:auto}
+
+/* === tombol sejajar === */
+.btn-row{
+  display:flex;
+  gap:8px;
+}
+.btn-row button{
+  flex:1;
+}
+</style>
+</head>
+
+<body>
+<div class="wrap">
+  <h1>Blower IoT Dashboard — WSS (HiveMQ)</h1>
+  <div class="small">Broker (wss): wss://broker.hivemq.com:8884/mqtt</div>
+  <br/>
+
+  <div class="grid">
+    <div class="card">
+      <div class="small">Status Kipas</div>
+      <div id="fan" class="big">-</div>
+
+      <div class="small">Mode: <span id="mode">-</span></div>
+      <div class="small">MQTT: <span id="status">Connecting...</span></div>
+
+      <hr style="opacity:.15">
+
+      <!-- tombol power -->
+      <div class="btn-row">
+        <button id="btnOn" class="primary">Nyalakan</button>
+        <button id="btnOff" class="muted">Matikan</button>
+      </div>
+
+      <br>
+
+      <!-- tombol mode -->
+      <div class="btn-row">
+        <button id="btnAuto" class="muted">Set AUTO</button>
+        <button id="btnManual" class="muted">Set MANUAL</button>
+      </div>
+
+      <div class="small" style="margin-top:10px">
+        Hujan: <span id="rainText">-</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="small">Grafik Hujan</div>
+      <canvas id="chart" style="height:220px"></canvas>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:12px">
+    <div class="small">Log</div>
+    <div id="log">Log kosong</div>
+  </div>
+</div>
+
+<script>
+const BROKER = "wss://broker.hivemq.com:8884/mqtt";
+const CLIENT_ID = "webdash_" + Math.floor(Math.random()*10000);
+
+const TOP_RAIN  = "blower/rain";
+const TOP_STATE = "blower/state";
+const TOP_MODE  = "blower/mode";
+const TOP_CMD_POWER = "blower/cmd/power";
+const TOP_CMD_MODE  = "blower/cmd/mode";
+
+const ui = {
+  status: document.getElementById("status"),
+  fan: document.getElementById("fan"),
+  mode: document.getElementById("mode"),
+  rainText: document.getElementById("rainText"),
+  log: document.getElementById("log"),
+  btnOn: document.getElementById("btnOn"),
+  btnOff: document.getElementById("btnOff"),
+  btnAuto: document.getElementById("btnAuto"),
+  btnManual: document.getElementById("btnManual")
+};
+
+function appendLog(t){
+  ui.log.innerText = new Date().toLocaleTimeString()+" — "+t+"\n"+ui.log.innerText;
+}
+
+const MAX = 120;
+let data = Array(MAX).fill(null);
+
+const ctx = document.getElementById("chart").getContext("2d");
+const chart = new Chart(ctx,{
+  type:'line',
+  data:{
+    labels:Array(MAX).fill(""),
+    datasets:[{
+      data:data,
+      borderColor:'#06b6d4',
+      backgroundColor:'rgba(6,182,212,0.08)',
+      tension:0.25,
+      pointRadius:2,
+      borderWidth:2
+    }]
+  },
+  options:{
+    animation:false,
+    plugins:{ legend:{ display:false }},
+    scales:{
+      x:{ display:false },
+      y:{
+        min:0,
+        max:2.4,
+        ticks:{
+          stepSize:0.5,
+          callback:(v)=>v.toFixed(1).replace('.',',')
+        }
+      }
+    }
+  }
+});
+
+const client = mqtt.connect(BROKER,{ clientId:CLIENT_ID });
+
+client.on('connect',()=>{
+  ui.status.innerText="Connected";
+  appendLog("Connected");
+  client.subscribe([TOP_RAIN,TOP_STATE,TOP_MODE]);
+});
+
+client.on('message',(topic,payload)=>{
+  const msg = payload.toString();
+  if(topic===TOP_RAIN){
+    const v = Number(msg);
+    data.push(v); data.shift();
+    chart.update();
+    ui.rainText.innerText =
+      v===0?"Kering":v===1?"Hujan Ringan":v===2?"Hujan Lebat":"-";
+  }
+  if(topic===TOP_STATE) ui.fan.innerText=msg;
+  if(topic===TOP_MODE) ui.mode.innerText=msg;
+});
+
+ui.btnOn.onclick=()=>client.publish(TOP_CMD_POWER,"ON");
+ui.btnOff.onclick=()=>client.publish(TOP_CMD_POWER,"OFF");
+ui.btnAuto.onclick=()=>client.publish(TOP_CMD_MODE,"AUTO");
+ui.btnManual.onclick=()=>client.publish(TOP_CMD_MODE,"MANUAL");
+</script>
+</body>
+</html>
